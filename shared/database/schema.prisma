@@ -1,0 +1,273 @@
+// shared/database/schema.prisma
+// Single source of truth for TaxEasy's PostgreSQL database schema.
+// Run `npx prisma generate` after editing this file.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("DATABASE_SHADOW_URL")
+}
+
+// ── Enums ─────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  OWNER
+  ACCOUNTANT
+  ADMIN
+}
+
+enum TransactionType {
+  SALE
+  EXPENSE
+  PAYROLL
+  TAX_PAYMENT
+}
+
+enum ExpenseCategory {
+  COST_OF_SALES
+  SALARIES
+  RENT
+  UTILITIES
+  TRANSPORT
+  PROFESSIONAL_FEES
+  ADVERTISING
+  EQUIPMENT
+  MAINTENANCE
+  OTHER
+}
+
+enum TaxType {
+  VAT
+  WHT
+  PAYE
+  CIT
+  STAMP_DUTY
+}
+
+enum FilingStatus {
+  PENDING
+  FILED
+  OVERDUE
+  AMENDED
+}
+
+// ── Core Models ───────────────────────────────────────────────────────────────
+
+model Business {
+  id          String   @id @default(cuid())
+  name        String
+  tin         String?  @unique // FIRS Tax Identification Number
+  rcNumber    String?  @unique // CAC registration number
+  vatNumber   String?  @unique
+  email       String   @unique
+  phone       String
+  address     String
+  state       String   // Nigerian state for LIRS/SIRS PAYE
+  industry    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+  sales       Sale[]
+  expenses    Expense[]
+  employees   Employee[]
+  products    Product[]
+  taxFilings  TaxFiling[]
+  vatPeriods  VatPeriod[]
+
+  @@map("businesses")
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  phone        String?
+  role         UserRole   @default(OWNER)
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id])
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  lastLoginAt  DateTime?
+
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+// ── Transactions ──────────────────────────────────────────────────────────────
+
+model Sale {
+  id             String   @id @default(cuid())
+  businessId     String
+  business       Business @relation(fields: [businessId], references: [id])
+  description    String
+  amountKobo     BigInt   // Amount in kobo (100 kobo = ₦1)
+  vatAmountKobo  BigInt   @default(0)
+  whtAmountKobo  BigInt   @default(0)
+  buyerName      String?
+  buyerTin       String?
+  invoiceNumber  String?
+  saleDate       DateTime
+  isPaid         Boolean  @default(false)
+  paidAt         DateTime?
+  receiptUrl     String?
+  vatPeriodId    String?
+  vatPeriod      VatPeriod? @relation(fields: [vatPeriodId], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("sales")
+}
+
+model Expense {
+  id             String          @id @default(cuid())
+  businessId     String
+  business       Business        @relation(fields: [businessId], references: [id])
+  description    String
+  category       ExpenseCategory
+  amountKobo     BigInt
+  vatAmountKobo  BigInt          @default(0)
+  whtAmountKobo  BigInt          @default(0)
+  vendorName     String?
+  vendorTin      String?
+  receiptUrl     String?
+  expenseDate    DateTime
+  vatPeriodId    String?
+  vatPeriod      VatPeriod?      @relation(fields: [vatPeriodId], references: [id])
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@map("expenses")
+}
+
+// ── Inventory ─────────────────────────────────────────────────────────────────
+
+model Product {
+  id               String   @id @default(cuid())
+  businessId       String
+  business         Business @relation(fields: [businessId], references: [id])
+  name             String
+  sku              String?
+  costPriceKobo    BigInt
+  sellingPriceKobo BigInt
+  stockQuantity    Int      @default(0)
+  isVatExempt      Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([businessId, sku])
+  @@map("products")
+}
+
+// ── Payroll ───────────────────────────────────────────────────────────────────
+
+model Employee {
+  id               String     @id @default(cuid())
+  businessId       String
+  business         Business   @relation(fields: [businessId], references: [id])
+  firstName        String
+  lastName         String
+  tin              String?
+  nin              String?    // National Identification Number
+  grossSalaryKobo  BigInt
+  state            String     // State of residence for SIRS PAYE
+  isActive         Boolean    @default(true)
+  startDate        DateTime
+  endDate          DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  payslips         Payslip[]
+
+  @@map("employees")
+}
+
+model Payslip {
+  id                  String   @id @default(cuid())
+  employeeId          String
+  employee            Employee @relation(fields: [employeeId], references: [id])
+  periodMonth         Int      // 1–12
+  periodYear          Int
+  grossSalaryKobo     BigInt
+  payeDeductionKobo   BigInt
+  pensionEmployeeKobo BigInt
+  pensionEmployerKobo BigInt
+  nhfDeductionKobo    BigInt   @default(0)
+  netSalaryKobo       BigInt
+  isPaid              Boolean  @default(false)
+  paidAt              DateTime?
+  createdAt           DateTime @default(now())
+
+  @@unique([employeeId, periodMonth, periodYear])
+  @@map("payslips")
+}
+
+// ── Tax ───────────────────────────────────────────────────────────────────────
+
+model VatPeriod {
+  id              String       @id @default(cuid())
+  businessId      String
+  business        Business     @relation(fields: [businessId], references: [id])
+  periodMonth     Int
+  periodYear      Int
+  outputVatKobo   BigInt       @default(0)
+  inputVatKobo    BigInt       @default(0)
+  netVatKobo      BigInt       @default(0)
+  filingStatus    FilingStatus @default(PENDING)
+  filedAt         DateTime?
+  dueDate         DateTime
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  sales           Sale[]
+  expenses        Expense[]
+
+  @@unique([businessId, periodMonth, periodYear])
+  @@map("vat_periods")
+}
+
+model TaxFiling {
+  id           String       @id @default(cuid())
+  businessId   String
+  business     Business     @relation(fields: [businessId], references: [id])
+  taxType      TaxType
+  periodStart  DateTime
+  periodEnd    DateTime
+  amountKobo   BigInt
+  penaltyKobo  BigInt       @default(0)
+  status       FilingStatus @default(PENDING)
+  dueDate      DateTime
+  filedAt      DateTime?
+  receiptRef   String?
+  notes        String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@map("tax_filings")
+}
+
+// ── Audit ─────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  action       String   // e.g. "sale.created", "vat.filed"
+  resourceType String
+  resourceId   String
+  ipAddress    String?
+  userAgent    String?
+  payloadHash  String?  // SHA-256 of the request payload
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}

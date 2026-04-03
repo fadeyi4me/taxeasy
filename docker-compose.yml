@@ -1,0 +1,172 @@
+version: "3.9"
+
+services:
+  # ── Infrastructure ────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: taxeasy
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: taxeasy_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxeasy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── API Gateway ───────────────────────────────────────────────────
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=postgresql://taxeasy:password@postgres:5432/taxeasy_dev
+      - REDIS_URL=redis://redis:6379
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ── Business Services ─────────────────────────────────────────────
+  sales-service:
+    build: ./services/sales-service
+    restart: unless-stopped
+    ports:
+      - "4001:4001"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  expense-service:
+    build: ./services/expense-service
+    restart: unless-stopped
+    ports:
+      - "4002:4002"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  inventory-service:
+    build: ./services/inventory-service
+    restart: unless-stopped
+    ports:
+      - "4003:4003"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  payroll-service:
+    build: ./services/payroll-service
+    restart: unless-stopped
+    ports:
+      - "4004:4004"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  # ── Tax Engines ───────────────────────────────────────────────────
+  vat-engine:
+    build: ./services/vat-engine
+    restart: unless-stopped
+    ports:
+      - "4005:4005"
+    env_file: .env
+    depends_on: [postgres]
+
+  wht-service:
+    build: ./services/wht-service
+    restart: unless-stopped
+    ports:
+      - "4006:4006"
+    env_file: .env
+    depends_on: [postgres]
+
+  tax-engine:
+    build: ./services/tax-engine
+    restart: unless-stopped
+    ports:
+      - "4007:4007"
+    env_file: .env
+    depends_on: [postgres]
+
+  profit-engine:
+    build: ./services/profit-engine
+    restart: unless-stopped
+    ports:
+      - "4008:4008"
+    env_file: .env
+    depends_on: [postgres]
+
+  # ── Analytics & Reporting ─────────────────────────────────────────
+  risk-scoring:
+    build: ./services/risk-scoring
+    restart: unless-stopped
+    ports:
+      - "4009:4009"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  reporting-service:
+    build: ./services/reporting-service
+    restart: unless-stopped
+    ports:
+      - "4010:4010"
+    env_file: .env
+    depends_on: [postgres, redis]
+
+  reconciliation:
+    build: ./services/reconciliation
+    restart: unless-stopped
+    ports:
+      - "4011:4011"
+    env_file: .env
+    depends_on: [postgres]
+
+  notification-service:
+    build: ./services/notification-service
+    restart: unless-stopped
+    ports:
+      - "4012:4012"
+    env_file: .env
+    depends_on: [redis]
+
+  # ── Apps ──────────────────────────────────────────────────────────
+  web:
+    build: ./apps/web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file: .env
+    depends_on: [api-gateway]
+
+  whatsapp-bot:
+    build: ./apps/whatsapp-bot
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    env_file: .env
+    depends_on: [api-gateway]
+
+volumes:
+  postgres_data:
+  redis_data:
